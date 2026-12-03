@@ -21,7 +21,7 @@
       "name": "npm-block",
       "source": "./plugins/npm-block",
       "description": "Rewrites npm to pnpm in Bash commands instead of blocking them",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "pendings-band",
@@ -33,25 +33,25 @@
       "name": "prompt-index",
       "source": "./plugins/prompt-index",
       "description": "A pane listing your prompts; Enter scrolls the chat to that prompt",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "name": "prompt-secret-screen",
       "source": "./plugins/prompt-secret-screen",
       "description": "Masks credential-shaped values in your prompt before it is stored or sent, and logs a redacted rotate-queue record",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "secret-mask",
       "source": "./plugins/secret-mask",
       "description": "Masks secrets in tool results, hook context and attachments before the model or transcript sees them",
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "name": "session-board",
       "source": "./plugins/session-board",
       "description": "One calm card above the prompt: what this session is about, whose turn it is, what is pending and the next step",
-      "version": "0.2.0"
+      "version": "0.3.1"
     },
     {
       "name": "session-overseer",
@@ -69,7 +69,7 @@
       "name": "toggles",
       "source": "./plugins/toggles",
       "description": "Pane to turn plugins, skills and MCP servers on or off for this project",
-      "version": "0.2.0"
+      "version": "0.2.1"
     }
   ]
 }

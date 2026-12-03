@@ -1,6 +1,6 @@
 {
   "name": "prompt-secret-screen",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Masks credential-shaped values in your prompt before it is stored or sent, and logs a redacted rotate-queue record",
   "author": {
     "name": "Pedro Malla"
