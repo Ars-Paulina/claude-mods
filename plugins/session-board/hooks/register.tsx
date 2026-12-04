@@ -274,7 +274,7 @@ export const register: Register = (on, options) => {
 
     await read($, minute) // redraw once a minute so the "12m" stays true
     const c = card(await read($, note), await $.clock.now())
-    // Other bands (flow-board, pendings-band) share this spot: keep whatever is beneath us.
+    // Other bands (e.g. statusline) share this spot: keep whatever is beneath us.
     const below = await next(e)
     const { Box, Text } = $.ui.resolve(e)
 

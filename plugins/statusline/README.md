@@ -37,7 +37,7 @@ Every 30 seconds and after each turn, interactive sessions only (a `claude -p` r
 
 - No node + python process per redraw: figures come from `$.session.usage()` in-process.
 - Branch works in git worktrees (follows the `.git` file); the old command showed the folder name there.
-- Rows stack with other bands (pendings-band, flow-board).
+- Rows stack with other bands (e.g. session-board).
 
 ## Not ported
 
