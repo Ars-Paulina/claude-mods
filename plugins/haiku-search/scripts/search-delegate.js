@@ -39,8 +39,14 @@ function knownFileGrep(step, cwd) {
     try { return fs.statSync(f).isFile(); } catch (_) { return false; }
   });
 }
+// A search piped into jq / python / node / uniq -c (or find -exec jq|python) is the file-list
+// half of a counting job over data, not a hunt for code: not counted (2026-12-04 hook audit:
+// jq/python transcript counts tripped the 6-search deny).
+const COUNTING_STAGE = /^\s*(?:xargs\s+(?:-\S+\s+)*)?(?:\S*\/)?(?:jq|python3?|node)\b|^\s*uniq\s+(?:-\S+\s+)*-c\b/;
+const countingJob = (step) =>
+  step.split("|").slice(1).some((s) => COUNTING_STAGE.test(s)) || /\s-exec\s+(?:\S*\/)?(?:jq|python3?|node)\b/.test(step);
 const isBashSearch = (cmd, cwd) =>
-  cmd.split(/;|&&|\|\||\n/).some((step) => SEARCH_STEP.test(step) && !knownFileGrep(step, cwd));
+  cmd.split(/;|&&|\|\||\n/).some((step) => SEARCH_STEP.test(step) && !knownFileGrep(step, cwd) && !countingJob(step));
 
 const NUDGE =
   "3+ searches this turn. Hand remaining search to Explore (runs on Haiku). Read known files directly.";

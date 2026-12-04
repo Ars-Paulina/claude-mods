@@ -45,6 +45,15 @@ for cmd in "grep -rn foo $(dirname "$H")" "grep -n foo $(dirname "$H")" "grep -n
   P="known-$RANDOM"; grep_ >/dev/null; grep_ >/dev/null
   is "$(ev Bash "{\"command\":\"$cmd\"}")" "additionalContext" "Bash search still counted: $cmd"
 done
+# Counting jobs over data (search piped into jq/python/uniq -c) are not code searches.
+for cmd in "find ~/.claude/projects -name '*.jsonl' | xargs jq -c .type | sort | uniq -c" "grep -h tool_name logs/*.jsonl | python3 -c 'import sys; print(len(sys.stdin.readlines()))'" "rg -o 'ev\\\":\\\"[a-z_]+' logs | sort | uniq -c" "find logs -name '*.json' -exec jq .n {} +"; do
+  P="count-$RANDOM"; grep_ >/dev/null; grep_ >/dev/null
+  is "$(ev Bash "{\"command\":\"$cmd\"}")" "" "Bash counting job not counted: $cmd"
+done
+for cmd in "grep -rn foo src | wc -l" "find . -name '*.ts' | head" "grep -rn foo src | sort"; do
+  P="count-$RANDOM"; grep_ >/dev/null; grep_ >/dev/null
+  is "$(ev Bash "{\"command\":\"$cmd\"}")" "additionalContext" "Bash code search still counted: $cmd"
+done
 P="p2b"; for i in 1 2 3; do grep_ >/dev/null; done
 ev Bash '{"command":"rg foo"}' >/dev/null; ev Glob '{"pattern":"*"}' >/dev/null
 is "$(SEARCH_DELEGATE_MODE=nudge grep_)" "additionalContext" "mode nudge at 6 -> nudge not deny"
