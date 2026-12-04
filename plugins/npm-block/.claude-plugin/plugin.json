@@ -1,6 +1,6 @@
 {
   "name": "npm-block",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Rewrites npm to pnpm in Bash commands instead of blocking them",
   "author": {
     "name": "Pedro Malla"
