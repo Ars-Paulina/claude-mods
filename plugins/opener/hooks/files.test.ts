@@ -27,6 +27,11 @@ test('candidates: URLs, versions, bare words and folders are skipped', () => {
   expect(candidates(text, C, H)).toEqual([])
 })
 
+test('candidates: a quoted folder glued to a file name', () => {
+  const text = "the page at `'/tmp/s/opener-live'/page.html` is the file"
+  expect(candidates(text, C, H)).toEqual(['/tmp/s/opener-live/page.html'])
+})
+
 test('candidates: paths inside code fences count', () => {
   const text = 'Run:\n```\nxdg-open /home/p/proj/out/report.html\n```'
   expect(candidates(text, C, H)).toContain('/home/p/proj/out/report.html')

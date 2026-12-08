@@ -58,7 +58,10 @@ const TOKEN = /(?:~\/|\.{1,2}\/|\/)?[\w@%+=,.~-]+(?:\/[\w@%+=,.~-]+)*\/?/g
 export function candidates(text: string, cwd: string, home: string): string[] {
   const found = new Set<string>()
   // Drop URLs first so their path part is never read as a file.
-  const clean = text.replace(/[a-z][\w+.-]*:\/\/\S+/gi, ' ')
+  const clean = text
+    .replace(/[a-z][\w+.-]*:\/\/\S+/gi, ' ')
+    // Shell-quoted parts glued to a slash, as in '/a/b c'/page.html, read as one path.
+    .replace(/(?<=[\w.-])['"](?=\/)|['"](?=\/)/g, '')
   for (const m of clean.matchAll(TOKEN)) {
     let raw = m[0]
     raw = raw.replace(/[.,;:!?)\]}'"`]+$/, '') // trailing punctuation
