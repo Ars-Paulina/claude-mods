@@ -80,7 +80,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     S.cwd = e.cwd
     try {
-      await $.command.register({ name: 'opener', description: 'Open the Opener pane: files this session edited or named' })
+      await $.command.register({ name: 'open', description: 'Open the Opener pane: files this session edited or named' })
       await homeOf($)
       // Files deleted since the list was saved show as GONE.
       const list = await listOf($)
@@ -95,7 +95,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: 'opener' }, async $ => {
+  on('command.run', { command: 'open' }, async $ => {
     await $.ui.open({ id: PANE, title: TITLE, focus: true })
     return { text: 'Opener pane opened. Enter or click opens a file; tab moves to edit / dir / copy.' }
   })
@@ -178,7 +178,7 @@ export const register: Register = (on, options) => {
       <Box>
         <Text dimColor>Opener: </Text>
         <Button key="open-latest" plain label={`${top.tag} ${name}`} onPress={() => void open($, top.path, 'default')} />
-        <Text dimColor> · {list.length} file{list.length === 1 ? '' : 's'} · /opener</Text>
+        <Text dimColor> · {list.length} file{list.length === 1 ? '' : 's'} · /open</Text>
       </Box>
     )
   })

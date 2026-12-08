@@ -139,7 +139,7 @@ test('the band shows the newest file, and nothing when empty', async ($, on) => 
   const band = await $.ui.mount(BAND)
   const text = JSON.stringify(await band.drawn())
   expect(text).toContain('EDIT old.md')
-  expect(text).toContain('/opener')
+  expect(text).toContain('/open')
   await band.unmount()
 })
 
