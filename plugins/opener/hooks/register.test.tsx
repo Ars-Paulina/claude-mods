@@ -11,8 +11,8 @@ const PANE = {
 const BAND = { plugin: 'opener', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 19 }, view: {} } } as never
 
 // A tiny engine: files that exist, a store, HOME, and what open-for-user answers.
-function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][] } = {}) {
-  const files = new Set(init.files ?? [])
+function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[] } = {}) {
+  const files = new Set([...(init.files ?? []), '/h/.claude/bin/open-for-user'])
   mock.env(on, { HOME: '/h' })
   mock.store(on)
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -29,12 +29,12 @@ function world(on: any, init: { files?: string[]; exits?: number[]; tool?: objec
   })
   on('process.run', (_: any, e: any) => {
     const argv = [...e.argv]
-    if (argv[0] === 'test') return { value: { exitCode: 1, stdout: '', stderr: '' } }
+    if (argv[0] === 'test') return { value: { exitCode: init.executable?.includes(argv[2]) ? 0 : 1, stdout: '', stderr: '' } }
     init.ran?.push(argv)
     return { value: { exitCode: init.exits?.shift() ?? 0, stdout: '', stderr: '' } }
   })
   on('tool.call', (_: any, e: any) => {
-    files.add(e.file_path)
+    files.add(e.file_path ?? e.notebook_path)
     return init.tool ?? { result: {} }
   })
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
@@ -141,4 +141,52 @@ test('the band shows the newest file, and nothing when empty', async ($, on) => 
   expect(text).toContain('EDIT old.md')
   expect(text).toContain('/opener')
   await band.unmount()
+})
+
+test('a denied call records nothing; NotebookEdit uses notebook_path', async ($, on) => {
+  world(on, { tool: { deny: 'blocked by a hook' } })
+  await start($)
+  await $.tool.call({ tool: 'Write', file_path: '/h/proj/denied.md', content: 'x' } as any)
+  const { ui, text } = await rows($)
+  expect(text).toContain('No files yet')
+  await ui.unmount()
+})
+
+test('NotebookEdit is listed by its notebook_path', async ($, on) => {
+  world(on, { files: ['/h/proj/n.ipynb'] })
+  await start($)
+  await $.tool.call({ tool: 'NotebookEdit', notebook_path: '/h/proj/n.ipynb', new_source: 'x' } as any)
+  const { ui, text } = await rows($)
+  expect(text).toContain('n.ipynb')
+  await ui.unmount()
+})
+
+test('a file with the exec bit is refused', async ($, on) => {
+  const ran: string[][] = []
+  const toasts: string[] = []
+  world(on, { files: ['/h/proj/tool.py'], ran, toasts, executable: ['/h/proj/tool.py'] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/tool.py', old_string: 'a', new_string: 'b' } as any)
+  const { ui } = await rows($)
+  await ui.press({ key: 'open:/h/proj/tool.py' })
+  expect(ran).toEqual([])
+  expect(toasts.some(t => t.includes('executable'))).toBe(true)
+  await ui.unmount()
+})
+
+test('a subagent edit is not listed', async ($, on) => {
+  world(on)
+  await start($)
+  await $.tool.call({ tool: 'Write', file_path: '/h/proj/sub.md', content: 'x', agentId: 'a1' } as any)
+  const { ui, text } = await rows($)
+  expect(text).toContain('No files yet')
+  await ui.unmount()
+})
+
+test('kill switch: enabled false registers nothing', { options: { enabled: false } }, async ($, on) => {
+  const registered: string[] = []
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('command.register', (_: any, e: any) => { registered.push(e.name); return { value: { command: e.name } } })
+  await start($)
+  expect(registered).toEqual([])
 })

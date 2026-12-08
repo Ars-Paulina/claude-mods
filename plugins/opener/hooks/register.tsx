@@ -49,6 +49,7 @@ async function open($: any, path: string, mode: Mode) {
       if (x.exitCode === 0) return $.ui.toast(`Opener: won't launch ${path} (it is executable)`)
     }
     const helper = `${await homeOf($)}/.claude/bin/open-for-user`
+    if (!(await $.fs.exists(helper))) return $.ui.toast(`Opener: ${openMessage(127).text} (${helper})`)
     const argv = mode === 'editor' ? [helper, '--editor', target] : [helper, target]
     let code: number | null = null
     let timedOut = false
@@ -100,7 +101,8 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', async ($, e, next) => {
-    if (!EDITS.has(e.tool)) return next(e)
+    // Subagents' edits are out of scope for v1 (README); only the main loop is listed.
+    if (!EDITS.has(e.tool) || e.agentId) return next(e)
     const path = String((e.tool === 'NotebookEdit' ? (e as any).notebook_path : (e as any).file_path) ?? '')
     let existed = true
     try {
