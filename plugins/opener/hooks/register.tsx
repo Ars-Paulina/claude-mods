@@ -29,6 +29,11 @@ async function save($: any, change: (list: Entry[]) => Entry[]) {
   const key = await keyOf($)
   for (let i = 0; i < 5; i++) {
     const held = await $.store.get(key, { isVersioned: true })
+    // Engines before isVersioned (e.g. 2.1.331) hand back the bare list: plain write then.
+    if (!held || Array.isArray(held) || !('version' in held)) {
+      await $.store.set(key, change((held as Entry[] | undefined) ?? []))
+      return
+    }
     const next = change((held.value as Entry[] | undefined) ?? [])
     const r = await $.store.set(key, next, { ifVersion: held.version })
     if (r.isSet) return
