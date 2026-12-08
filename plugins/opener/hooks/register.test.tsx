@@ -1,0 +1,144 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'opener',
+  component: 'Pane',
+  requestId: 'opener',
+  surface: 'terminal',
+  props: { title: 'Opener', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
+const BAND = { plugin: 'opener', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 19 }, view: {} } } as never
+
+// A tiny engine: files that exist, a store, HOME, and what open-for-user answers.
+function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][] } = {}) {
+  const files = new Set(init.files ?? [])
+  mock.env(on, { HOME: '/h' })
+  mock.store(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: '/h/proj' }))
+  on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.log', () => ({ value: undefined }))
+  on('ui.toast', (_: any, e: any) => { init.toasts?.push(e.text); return { value: undefined } })
+  on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) }))
+  on('fs.stat', (_: any, e: any) => {
+    if (!files.has(e.path)) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  on('process.run', (_: any, e: any) => {
+    const argv = [...e.argv]
+    if (argv[0] === 'test') return { value: { exitCode: 1, stdout: '', stderr: '' } }
+    init.ran?.push(argv)
+    return { value: { exitCode: init.exits?.shift() ?? 0, stdout: '', stderr: '' } }
+  })
+  on('tool.call', (_: any, e: any) => {
+    files.add(e.file_path)
+    return init.tool ?? { result: {} }
+  })
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  on('ui.render', ($: any, e: any) => { const { Box } = $.ui.resolve(e); return <Box key="beneath" /> })
+  return { files, clock }
+}
+
+const start = ($: any) => $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+const rows = async ($: any) => {
+  const ui = await $.ui.mount(PANE as any)
+  const text = JSON.stringify(await ui.drawn())
+  return { ui, text }
+}
+
+test('Write to a new file is NEW, Edit of an existing file is EDIT', async ($, on) => {
+  world(on, { files: ['/h/proj/old.md'] })
+  await start($)
+  await $.tool.call({ tool: 'Write', file_path: '/h/proj/page.html', content: 'x' } as any)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/old.md', old_string: 'a', new_string: 'b' } as any)
+  const { ui, text } = await rows($)
+  expect(text).toContain('NEW')
+  expect(text).toContain('page.html')
+  expect(text).toContain('EDIT')
+  expect(text).toContain('old.md')
+  expect(text.indexOf('old.md')).toBeLessThan(text.indexOf('page.html'))
+  await ui.unmount()
+})
+
+test('a failed or denied tool call records nothing', async ($, on) => {
+  world(on, { tool: { result: 'boom', isError: true } })
+  await start($)
+  await $.tool.call({ tool: 'Write', file_path: '/h/proj/a.md', content: 'x' } as any)
+  const { ui, text } = await rows($)
+  expect(text).toContain('No files yet')
+  await ui.unmount()
+})
+
+test('a reply naming a real file adds it as SEEN; a missing one is dropped', async ($, on) => {
+  world(on, { files: ['/h/proj/notes.md'] })
+  await start($)
+  await ($ as any).turn.complete({ answer: 'Open `notes.md` and /h/proj/ghost.md.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  const { ui, text } = await rows($)
+  expect(text).toContain('SEEN')
+  expect(text).toContain('notes.md')
+  expect(text).not.toContain('ghost.md')
+  await ui.unmount()
+})
+
+test('pressing a row runs open-for-user once, even when pressed twice', async ($, on) => {
+  const ran: string[][] = []
+  const toasts: string[] = []
+  const { clock } = world(on, { files: ['/h/proj/old.md'], ran, toasts })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/old.md', old_string: 'a', new_string: 'b' } as any)
+  const { ui } = await rows($)
+  await Promise.all([ui.press({ key: 'open:/h/proj/old.md' }), ui.press({ key: 'open:/h/proj/old.md' })])
+  await clock.settle()
+  expect(ran).toEqual([['/h/.claude/bin/open-for-user', '/h/proj/old.md']])
+  expect(toasts.some(t => t.includes('opened'))).toBe(true)
+  await ui.press({ key: 'edit:/h/proj/old.md' })
+  await ui.press({ key: 'dir:/h/proj/old.md' })
+  expect(ran.slice(1)).toEqual([['/h/.claude/bin/open-for-user', '--editor', '/h/proj/old.md'], ['/h/.claude/bin/open-for-user', '/h/proj']])
+  await ui.unmount()
+})
+
+test('exit 71 says the page may have opened as a tab; 66 marks the row GONE', async ($, on) => {
+  const toasts: string[] = []
+  world(on, { files: ['/h/proj/a.html', '/h/proj/b.md'], exits: [71, 66], toasts })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/a.html', old_string: 'a', new_string: 'b' } as any)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/b.md', old_string: 'a', new_string: 'b' } as any)
+  const { ui } = await rows($)
+  await ui.press({ key: 'open:/h/proj/a.html' })
+  await ui.press({ key: 'open:/h/proj/b.md' })
+  expect(toasts.some(t => t.includes('may have opened as a tab'))).toBe(true)
+  await ui.unmount()
+  const again = await rows($)
+  expect(again.text).toContain('GONE')
+  await again.ui.unmount()
+})
+
+test('executables are refused without running open-for-user', async ($, on) => {
+  const ran: string[][] = []
+  const toasts: string[] = []
+  world(on, { files: ['/h/proj/run.sh'], ran, toasts })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/run.sh', old_string: 'a', new_string: 'b' } as any)
+  const { ui } = await rows($)
+  await ui.press({ key: 'open:/h/proj/run.sh' })
+  expect(ran).toEqual([])
+  expect(toasts.some(t => t.includes("won't launch"))).toBe(true)
+  await ui.unmount()
+})
+
+test('the band shows the newest file, and nothing when empty', async ($, on) => {
+  world(on, { files: ['/h/proj/old.md'] })
+  await start($)
+  const empty = await $.ui.mount(BAND)
+  expect(JSON.stringify(await empty.drawn())).not.toContain('Opener')
+  await empty.unmount()
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/old.md', old_string: 'a', new_string: 'b' } as any)
+  const band = await $.ui.mount(BAND)
+  const text = JSON.stringify(await band.drawn())
+  expect(text).toContain('EDIT old.md')
+  expect(text).toContain('/opener')
+  await band.unmount()
+})
