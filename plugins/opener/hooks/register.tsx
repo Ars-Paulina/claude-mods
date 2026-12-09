@@ -4,7 +4,7 @@ import { add, age, candidates, type Entry, fit, isRefusedName, merge, openMessag
 
 const PANE = 'opener'
 const TITLE = 'Opener'
-const EDITS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+const EDITS = new Set(['Write', 'Edit', 'NotebookEdit'])
 const TAG_COLOR: Record<Tag, string> = { NEW: 'green', EDIT: 'yellow', SEEN: 'cyan', GONE: 'red' }
 
 type Mode = 'default' | 'editor' | 'folder'
@@ -19,6 +19,11 @@ async function keyOf($: any) {
 async function homeOf($: any) {
   if (!S.home) S.home = String((await $.env.get('HOME')) ?? '')
   return S.home
+}
+// One row per file: a symlink and its target are the same file, so both are keyed by the target.
+async function realOf($: any, path: string): Promise<string | null> {
+  const st = await $.fs.stat(path).catch(() => null)
+  return st?.kind === 'file' ? (st.realPath ?? path) : null
 }
 async function listOf($: any): Promise<Entry[]> {
   return ((await $.store.get(await keyOf($))) as Entry[] | undefined) ?? []
@@ -87,11 +92,15 @@ export const register: Register = (on, options) => {
     try {
       await $.command.register({ name: 'open', description: 'Open the Opener pane: files this session edited or named' })
       await homeOf($)
-      // Files deleted since the list was saved show as GONE.
+      // Files deleted since the list was saved show as GONE; GONE files that are back show as SEEN.
       const list = await listOf($)
-      const gone: string[] = []
-      for (const item of list) if (item.tag !== 'GONE' && !(await $.fs.exists(item.path))) gone.push(item.path)
-      if (gone.length) await save($, l => l.map(x => (gone.includes(x.path) ? { ...x, tag: 'GONE' as const } : x)))
+      const flip = new Map<string, Tag>()
+      for (const item of list) {
+        const exists = await $.fs.exists(item.path)
+        if (item.tag !== 'GONE' && !exists) flip.set(item.path, 'GONE')
+        if (item.tag === 'GONE' && exists) flip.set(item.path, 'SEEN')
+      }
+      if (flip.size) await save($, l => l.map(x => (flip.has(x.path) ? { ...x, tag: flip.get(x.path)!, note: undefined } : x)))
       // Unasked, the engine seats it only where the terminal is wide enough.
       if (e.isInteractive && list.length) void $.ui.open({ id: PANE, title: TITLE })
     } catch (err) {
@@ -118,7 +127,8 @@ export const register: Register = (on, options) => {
     if (path.startsWith('/') && ran.deny === undefined && !ran.isError) try {
       const tag: Tag = e.tool === 'Write' && !existed ? 'NEW' : 'EDIT'
       const at = await $.clock.now()
-      await save($, list => add(list, { path, tag, at }))
+      const real = (await realOf($, path)) ?? path
+      await save($, list => add(list, { path: real, tag, at }))
     } catch (err) {
       $.ui.log(`opener: record failed: ${String(err)}`)
     }
@@ -129,8 +139,8 @@ export const register: Register = (on, options) => {
     if (!e.agentId && e.answer) try {
       const found: string[] = []
       for (const p of candidates(e.answer, S.cwd || String(await $.session.cwd()), await homeOf($))) {
-        const st = await $.fs.stat(p).catch(() => null)
-        if (st?.kind === 'file') found.push(st.realPath ?? p)
+        const real = await realOf($, p)
+        if (real) found.push(real)
       }
       if (found.length) {
         const at = await $.clock.now()
@@ -155,12 +165,14 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {list.map(item => {
           const { name, dir } = split(item.path, homeDir)
-          const tail = fit(` ${dir} · ${age(now - item.at)}${item.note ? ' · ' + item.note : ''}`, Math.max(0, cols - name.length - 24))
+          // Room left after the tag and the edit / dir / copy buttons (about 24 columns).
+          const shown = fit(name, Math.max(8, cols - 24))
+          const tail = fit(` ${dir} · ${age(now - item.at)}${item.note ? ' · ' + item.note : ''}`, Math.max(0, cols - shown.length - 24))
           return (
             <Box key={item.path} flexDirection="row">
               <Button key={`open:${item.path}`} onPress={() => void open($, item.path, 'default')}>
                 <Text color={TAG_COLOR[item.tag]}>{item.tag.padEnd(5)}</Text>
-                <Text weight="bold">{name}</Text>
+                <Text weight="bold">{shown}</Text>
                 <Text dimColor>{tail}</Text>
               </Button>
               <Button key={`edit:${item.path}`} plain dimColor label=" edit" onPress={() => void open($, item.path, 'editor')} />
@@ -177,13 +189,18 @@ export const register: Register = (on, options) => {
     const list = await listOf($)
     const top = list.find(x => x.tag !== 'GONE')
     if (!top) return next(e)
+    // Other bands (session-board, statusline) share this spot: keep whatever is beneath us.
+    const below = await next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     const { name } = split(top.path, await homeOf($))
     return (
-      <Box>
-        <Text dimColor>Opener: </Text>
-        <Button key="open-latest" plain label={`${top.tag} ${name}`} onPress={() => void open($, top.path, 'default')} />
-        <Text dimColor> · {list.length} file{list.length === 1 ? '' : 's'} · /open</Text>
+      <Box flexDirection="column">
+        <Box>
+          <Text dimColor>Opener: </Text>
+          <Button key="open-latest" plain label={`${top.tag} ${name}`} onPress={() => void open($, top.path, 'default')} />
+          <Text dimColor> · {list.length} file{list.length === 1 ? '' : 's'} · /open</Text>
+        </Box>
+        {below ?? []}
       </Box>
     )
   })

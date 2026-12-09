@@ -2,11 +2,11 @@
 
 A pane that lists the files a Claude Code session is using, so you can open them without a second terminal.
 
-- **What it lists:** files Claude creates (`NEW`) or edits (`EDIT`) with Write / Edit / MultiEdit / NotebookEdit, and files Claude names in a reply that really exist on disk (`SEEN`). Files deleted since show as `GONE`. Newest first, up to 200 per project folder, kept between sessions.
+- **What it lists:** files Claude creates (`NEW`) or edits (`EDIT`) with Write / Edit / NotebookEdit, and files Claude names in a reply that really exist on disk (`SEEN`). Files deleted since show as `GONE`, and come back as `SEEN` at the next session start if they reappear. A symlink and its target share one row. Newest first, up to 200 per project folder, kept between sessions.
 - **Not listed:** files changed by Bash commands (`sed -i`, scripts, redirects) or by subagents, and files Claude only reads.
 - **Open it:** `/open`. It also opens by itself at session start when the list has files and the terminal is wide enough (the sidebar needs fullscreen and 110+ columns; narrower, the pane shows above the prompt).
 - **In the pane:** Enter or click on a row opens the file in its default app (for example `.html` in your browser, `.md` in your text editor). Tab moves to the row's small buttons: `edit` (force the text editor), `dir` (open the folder), `copy` (copy the full path).
-- **Band:** one line above the prompt shows the newest file; press it to open.
+- **Band:** one line above the prompt shows the newest file; press it to open. Other mods' bands still show under it.
 
 ## How opening works
 
@@ -24,7 +24,7 @@ Every open goes through `~/.claude/bin/open-for-user`, which finds a working dis
 
 Exit 71 is common for `.html` when the browser is already running: the page usually opened as a new tab, but the helper cannot see it. Check your screen.
 
-Opener never launches `.desktop`, `.sh`, `.AppImage` and similar files, or any file with the executable bit set, because "opening" those runs a program.
+Opener never launches `.desktop`, `.sh`, `.AppImage`, `.jar` and similar files, or any file with the executable bit set, because "opening" those runs a program.
 
 ## Notes
 

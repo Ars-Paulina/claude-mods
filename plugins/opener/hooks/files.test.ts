@@ -95,6 +95,7 @@ test('refused names', () => {
   expect(isRefusedName('/a/run.sh')).toBe(true)
   expect(isRefusedName('/a/app.desktop')).toBe(true)
   expect(isRefusedName('/a/x.AppImage')).toBe(true)
+  expect(isRefusedName('/a/tool.jar')).toBe(true)
   expect(isRefusedName('/a/page.html')).toBe(false)
 })
 

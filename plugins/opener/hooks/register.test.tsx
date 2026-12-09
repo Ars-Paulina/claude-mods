@@ -11,7 +11,7 @@ const PANE = {
 const BAND = { plugin: 'opener', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 19 }, view: {} } } as never
 
 // A tiny engine: files that exist, a store, HOME, and what open-for-user answers.
-function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[] } = {}) {
+function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[]; links?: Record<string, string> } = {}) {
   const files = new Set([...(init.files ?? []), '/h/.claude/bin/open-for-user'])
   mock.env(on, { HOME: '/h' })
   mock.store(on)
@@ -25,7 +25,8 @@ function world(on: any, init: { files?: string[]; exits?: number[]; tool?: objec
   on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) }))
   on('fs.stat', (_: any, e: any) => {
     if (!files.has(e.path)) throw new Error('ENOENT')
-    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+    const real = init.links?.[e.path]
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: !!real, ...(real ? { realPath: real } : {}) } }
   })
   on('process.run', (_: any, e: any) => {
     const argv = [...e.argv]
@@ -140,7 +141,49 @@ test('the band shows the newest file, and nothing when empty', async ($, on) => 
   const text = JSON.stringify(await band.drawn())
   expect(text).toContain('EDIT old.md')
   expect(text).toContain('/open')
+  expect(text).toContain('beneath') // other mods' bands still show under ours
   await band.unmount()
+})
+
+test('a symlink and its target share one row', async ($, on) => {
+  world(on, { files: ['/h/proj/link.md', '/h/real/doc.md'], links: { '/h/proj/link.md': '/h/real/doc.md' } })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/link.md', old_string: 'a', new_string: 'b' } as any)
+  await ($ as any).turn.complete({ answer: 'See /h/real/doc.md and /h/proj/link.md.' })
+  const { ui, text } = await rows($)
+  expect(text.split('"open:').length - 1).toBe(1)
+  expect(text).toContain('"open:/h/real/doc.md"')
+  expect(text).not.toContain('link.md')
+  expect(text).toContain('EDIT')
+  await ui.unmount()
+})
+
+test('a GONE file that is back shows again at session start', async ($, on) => {
+  const w = world(on, { files: ['/h/proj/a.md'] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/a.md', old_string: 'a', new_string: 'b' } as any)
+  w.files.delete('/h/proj/a.md')
+  await start($)
+  let r = await rows($)
+  expect(r.text).toContain('GONE')
+  await r.ui.unmount()
+  w.files.add('/h/proj/a.md')
+  await start($)
+  r = await rows($)
+  expect(r.text).not.toContain('GONE')
+  expect(r.text).toContain('SEEN')
+  await r.ui.unmount()
+})
+
+test('a long file name is cut to the pane width', async ($, on) => {
+  const long = 'x'.repeat(120) + '.md'
+  world(on, { files: [`/h/proj/${long}`] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: `/h/proj/${long}`, old_string: 'a', new_string: 'b' } as any)
+  const { ui, text } = await rows($)
+  expect(text).not.toContain(`["${long}"]`) // the drawn name, not the row keys
+  expect(text).toContain('x…')
+  await ui.unmount()
 })
 
 test('a denied call records nothing; NotebookEdit uses notebook_path', async ($, on) => {
