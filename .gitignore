@@ -11,3 +11,7 @@ __pycache__/
 /opencode.json
 /.mcp.json
 /.ignore
+# private session-board workspace notes, not committed
+/Session-Board/SESSIONS.md
+/Session-Board/CLAUDE.local.md
+/Session-Board/PLAN.md
