@@ -42,12 +42,15 @@ const SHAPES: [string, RegExp][] = [
   ["slack_token", /\bxox[baprs]-[A-Za-z0-9-]{10,}/g],
   ["npm_token", /\bnpm_[A-Za-z0-9]{36}\b/g],
   ["vercel_token", /\bvc[pk]_[A-Za-z0-9]{24,}/g],
+  ["tavily_key", /\btvly-[A-Za-z0-9_-]{20,}/g],
 ];
 // Value-only replacements: group 1 = prefix kept, group 2 = secret.
 const BEARER = /(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/-]{16,}=*)/g;
 // Password runs to the LAST "@" before the host, so "/", "+" and "@" inside it are covered.
 const URL_PW = /((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/[^\s:@/'"]+:)([^\s'"]{1,256}?)(?=@[^\s@/'"?#]+(?:[:/?#'"\s]|$))/gi;
 const QUERY_PW = /([?&;](?:password|passwd|pwd|pass|secret|token|access_token|api_key|apikey|sslpassword)=)([^&#\s'"]+)/gi;
+// Any other parameter whose name reads as a secret (tavilyApiKey, client_secret); cacheKey is not.
+const QUERY_NAMED = /([?&;]([A-Za-z_][A-Za-z0-9_.-]*)=)([^&#\s'"]+)/g;
 const ENV_KV = /(^|[\s;,{(]|\\n)((?:export\s+)?([A-Za-z_][A-Za-z0-9_-]*)\s*([=:])\s*)(["']?)([^\s"'`]+)\5/g;
 const JSON_KV = /(\\?"([A-Za-z_][A-Za-z0-9_-]*)\\?"\s*:\s*\\?")((?:[^"\\]|\\[^"])+)(?=\\?")/g;
 
@@ -135,6 +138,7 @@ export async function maskString(s: string, fp: Fingerprints = EMPTY_FP): Promis
   // (d) URL password, bearer
   out = out.replace(URL_PW, (m: string, pre: string, pw: string) => (pw.startsWith("[MASKED") || PLACEHOLDER.test(pw) || /^(password|pass|pwd|pw|secret)$/i.test(pw) || pw.length < 4 ? m : pre + hit("url_password", pw)));
   out = out.replace(QUERY_PW, (m: string, pre: string, v: string) => (v.startsWith("[MASKED") || PLACEHOLDER.test(v) || v.length < 4 ? m : pre + hit("query_password", v)));
+  out = out.replace(QUERY_NAMED, (m: string, pre: string, name: string, v: string) => (v.startsWith("[MASKED") || PLACEHOLDER.test(v) || v.length < 4 || !isSecretName(name) ? m : pre + hit(name, v)));
   out = out.replace(BEARER, (m: string, pre: string, tok: string) => (tok.startsWith("[MASKED") ? m : pre + hit("bearer", tok)));
   // (c) key-name context
   out = out.replace(JSON_KV, (m: string, pre: string, name: string, v: string) =>

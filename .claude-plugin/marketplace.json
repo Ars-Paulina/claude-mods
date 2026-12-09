@@ -39,7 +39,7 @@
       "name": "secret-mask",
       "source": "./plugins/secret-mask",
       "description": "Masks secrets in tool results, hook context and attachments before the model or transcript sees them",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "name": "session-board",
