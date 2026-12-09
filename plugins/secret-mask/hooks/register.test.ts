@@ -232,3 +232,15 @@ test('engine: false positives untouched, ported layers fire', async () => {
   expect((await maskString(`postgres://u:${'p4ss' + 'w0rd9'}@db.host.com:5432/x`)).text).toBe('postgres://u:[MASKED:url_password]@db.host.com:5432/x')
   expect((await maskString('a'.repeat(2 * 1024 * 1024 + 1))).text.startsWith('[MASKED:')).toBe(true)
 })
+
+test('engine: URL parameter named like a secret is masked; tvly- shape; cacheKey kept', async () => {
+  const tvly = 'tvly-' + 'dev-' + 'Fake9Key'.repeat(4)
+  const plain = 'Zq7fake' + 'Value91x' + 'Kp4'
+  const a = (await maskString('https://x.test/mcp/?tavilyApiKey=' + tvly)).text
+  expect(a.includes(tvly)).toBe(false)
+  expect((await maskString('https://x.test/mcp/?foo=1&tavilyApiKey=' + plain + '&bar=2')).text).toBe('https://x.test/mcp/?foo=1&tavilyApiKey=[MASKED:tavilyApiKey]&bar=2')
+  expect((await maskString('https://x.test/mcp/?apikey=' + plain)).text.includes(plain)).toBe(false)
+  expect((await maskString('key ' + tvly)).text.includes(tvly)).toBe(false)
+  for (const s of ['https://x.test/a?cacheKey=abc12345', 'https://x.test/a?publicKey=abc12345', 'https://x.test/mcp/?tavilyApiKey=<your-key>'])
+    expect((await maskString(s)).text).toBe(s)
+})
