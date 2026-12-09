@@ -12,9 +12,25 @@ type Mode = 'default' | 'editor' | 'folder'
 // Module state starts over on a reload; session.start runs again then and fills it.
 const S = { cwd: '', home: '', opening: new Set<string>() }
 
+// One list per session. Asked each time, never cached: a /clear moves on to a new
+// session id without a session.start, and the new conversation starts with no files.
 async function keyOf($: any) {
-  if (!S.cwd) S.cwd = String(await $.session.cwd())
-  return `files:${S.cwd}`
+  return `session:${await $.session.id()}`
+}
+
+const STALE_MS = 30 * 86_400_000
+
+// ponytail: scans every key at each start; fine for hundreds of sessions, index the keys if it ever gets slow.
+async function prune($: any, keep: string) {
+  const now = await $.clock.now()
+  for (const k of (await $.store.keys()) as string[]) {
+    if (k === keep) continue
+    // Lists from before the per-session change were keyed by folder ("files:/path"): never read again.
+    if (k.startsWith('files:')) { await $.store.delete(k); continue }
+    if (!k.startsWith('session:')) continue
+    const l = (await $.store.get(k)) as Entry[] | undefined
+    if (!Array.isArray(l) || !l.length || now - Math.max(...l.map(x => x.at)) > STALE_MS) await $.store.delete(k)
+  }
 }
 async function homeOf($: any) {
   if (!S.home) S.home = String((await $.env.get('HOME')) ?? '')
@@ -92,6 +108,7 @@ export const register: Register = (on, options) => {
     try {
       await $.command.register({ name: 'open', description: 'Open the Opener pane: files this session edited or named' })
       await homeOf($)
+      await prune($, await keyOf($)).catch((err: unknown) => $.ui.log(`opener: prune failed: ${String(err)}`))
       // Files deleted since the list was saved show as GONE; GONE files that are back show as SEEN.
       const list = await listOf($)
       const flip = new Map<string, Tag>()

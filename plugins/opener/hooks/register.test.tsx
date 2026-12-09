@@ -11,11 +11,21 @@ const PANE = {
 const BAND = { plugin: 'opener', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 19 }, view: {} } } as never
 
 // A tiny engine: files that exist, a store, HOME, and what open-for-user answers.
-function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[]; links?: Record<string, string> } = {}) {
+function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[]; links?: Record<string, string>; store?: Record<string, unknown>; now?: number; deleted?: string[] } = {}) {
   const files = new Set([...(init.files ?? []), '/h/.claude/bin/open-for-user'])
   mock.env(on, { HOME: '/h' })
-  mock.store(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
+  if (!init.deleted) mock.store(on, init.store)
+  else {
+    // A bare store that also records deletes (mock.store's hooks can't be wrapped).
+    const kept = new Map(Object.entries(init.store ?? {}))
+    on('store.get', (_: any, e: any) => ({ value: kept.get(e.key) }))
+    on('store.set', (_: any, e: any) => { kept.set(e.key, e.value); return { value: { isSet: true, version: 1 } } })
+    on('store.delete', (_: any, e: any) => { init.deleted!.push(e.key); kept.delete(e.key); return { value: undefined } })
+    on('store.keys', () => ({ value: [...kept.keys()] }))
+  }
+  const session = { id: 's1' }
+  on('session.id', () => ({ value: session.id }))
+  const clock = mock.clock(on, { now: init.now ?? 1_000_000 })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/h/proj' }))
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
@@ -40,7 +50,7 @@ function world(on: any, init: { files?: string[]; exits?: number[]; tool?: objec
   })
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
   on('ui.render', ($: any, e: any) => { const { Box } = $.ui.resolve(e); return <Box key="beneath" /> })
-  return { files, clock }
+  return { files, clock, session }
 }
 
 const start = ($: any) => $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
@@ -143,6 +153,39 @@ test('the band shows the newest file, and nothing when empty', async ($, on) => 
   expect(text).toContain('/open')
   expect(text).toContain('beneath') // other mods' bands still show under ours
   await band.unmount()
+})
+
+test('each session sees only its own files; going back to a session brings its list back', async ($, on) => {
+  const w = world(on, { files: ['/h/proj/a.md'] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/a.md', old_string: 'a', new_string: 'b' } as any)
+  w.session.id = 's2' // a second session in the same folder
+  await start($)
+  let r = await rows($)
+  expect(r.text).toContain('No files yet')
+  await r.ui.unmount()
+  w.session.id = 's1' // resumed
+  await start($)
+  r = await rows($)
+  expect(r.text).toContain('a.md')
+  await r.ui.unmount()
+})
+
+test('start drops old folder-keyed lists and lists idle for 30 days', async ($, on) => {
+  const day = 86_400_000
+  const deleted: string[] = []
+  world(on, {
+    now: 40 * day,
+    deleted,
+    store: {
+      'files:/h/proj': [{ path: '/h/proj/x.md', tag: 'EDIT', at: 39 * day }],
+      'session:old': [{ path: '/h/proj/y.md', tag: 'EDIT', at: 5 * day }],
+      'session:recent': [{ path: '/h/proj/z.md', tag: 'EDIT', at: 20 * day }],
+      other: 1,
+    },
+  })
+  await start($)
+  expect(deleted.sort()).toEqual(['files:/h/proj', 'session:old'])
 })
 
 test('a symlink and its target share one row', async ($, on) => {
