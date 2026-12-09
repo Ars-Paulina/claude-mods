@@ -30,7 +30,7 @@ jobs:
       - name: Validate and test every mod
         run: |
           failed=0
-          for dir in plugins/*/; do
+          for dir in plugins/*/ Session-Board/; do
             echo "::group::${dir}"
             claude plugin validate "$dir" || failed=1
             # `claude plugin test` exits 1 when a mod has no test files, so only run it when there are some.
@@ -43,7 +43,7 @@ jobs:
           done
           exit "$failed"
       - name: session-board's secret detector matches prompt-secret-screen's
-        run: cmp plugins/prompt-secret-screen/hooks/detect.ts plugins/session-board/hooks/detect.ts
+        run: cmp plugins/prompt-secret-screen/hooks/detect.ts Session-Board/hooks/detect.ts
       - name: Test session-overseer scripts (node --test)
         run: node --test 'plugins/session-overseer/scripts/*.test.cjs'
 
