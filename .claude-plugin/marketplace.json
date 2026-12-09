@@ -9,7 +9,7 @@
       "name": "haiku-search",
       "source": "./plugins/haiku-search",
       "description": "Push main-thread search to Explore on Haiku; routes subagent models (model-router)",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "name": "npm-block",

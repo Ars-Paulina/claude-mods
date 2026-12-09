@@ -1,6 +1,6 @@
 {
   "name": "haiku-search",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Push main-thread search to Explore on Haiku; routes subagent models (model-router)",
   "author": {
     "name": "Pedro Malla"
