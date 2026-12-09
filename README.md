@@ -4,7 +4,7 @@ Small mods for [Claude Code](https://code.claude.com): extra panes, lines above 
 
 | Mod | What it does |
 |---|---|
-| [session-board](plugins/session-board) | A card above the prompt: the session's goal, whose turn it is, what is pending, the next step |
+| [session-board](Session-Board) | A card above the prompt: the session's goal, whose turn it is, what is pending, the next step |
 | [prompt-index](plugins/prompt-index) | `/prompts` pane listing your prompts; Enter scrolls the chat back to one |
 | [toggles](plugins/toggles) | `/toggles` pane to turn plugins, skills and MCP servers on or off per project |
 | [haiku-search](plugins/haiku-search) | Hands multi-step search to an Explore subagent on Haiku and pins subagent models |

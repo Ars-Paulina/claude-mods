@@ -18,6 +18,12 @@
       "version": "0.1.1"
     },
     {
+      "name": "opener",
+      "source": "./plugins/opener",
+      "description": "A pane listing the files this session edits or names; one press opens each in its default app",
+      "version": "0.2.0"
+    },
+    {
       "name": "prompt-index",
       "source": "./plugins/prompt-index",
       "description": "A pane listing your prompts; Enter scrolls the chat to that prompt",
@@ -37,9 +43,9 @@
     },
     {
       "name": "session-board",
-      "source": "./plugins/session-board",
+      "source": "./Session-Board",
       "description": "One calm card above the prompt: what this session is about, whose turn it is, what is pending and the next step",
-      "version": "0.3.1"
+      "version": "0.3.2"
     },
     {
       "name": "session-overseer",

@@ -11,3 +11,20 @@ __pycache__/
 /opencode.json
 /.mcp.json
 /.ignore
+# private session-board workspace notes, not committed
+/Session-Board/SESSIONS.md
+/Session-Board/CLAUDE.local.md
+/Session-Board/PLAN.md
+# /track docs for Session-Board: private, not committed
+/Session-Board/STATE.md
+/Session-Board/ROADMAP.md
+/Session-Board/ARCHITECTURE.md
+/Session-Board/RESEARCH.md
+/Session-Board/CHANGELOG.md
+/Session-Board/DECISIONS.md
+/Session-Board/CLAUDE.md
+# per-machine files in Session-Board: graft's index and ignore files, /track's lock
+/Session-Board/graft/
+/Session-Board/.gitignore
+/Session-Board/.ignore
+/Session-Board/.track.lock

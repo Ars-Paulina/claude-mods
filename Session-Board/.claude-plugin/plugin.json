@@ -1,6 +1,6 @@
 {
   "name": "session-board",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "One calm card above the prompt: what this session is about, whose turn it is, what is pending and the next step",
   "author": {
     "name": "Pedro Malla"
