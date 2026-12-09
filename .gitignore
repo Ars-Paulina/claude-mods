@@ -23,3 +23,8 @@ __pycache__/
 /Session-Board/CHANGELOG.md
 /Session-Board/DECISIONS.md
 /Session-Board/CLAUDE.md
+# per-machine files in Session-Board: graft's index and ignore files, /track's lock
+/Session-Board/graft/
+/Session-Board/.gitignore
+/Session-Board/.ignore
+/Session-Board/.track.lock
