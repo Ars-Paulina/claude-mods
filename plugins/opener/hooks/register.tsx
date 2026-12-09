@@ -62,6 +62,18 @@ async function save($: any, change: (list: Entry[]) => Entry[]) {
   $.ui.log('opener: store busy, one update dropped')
 }
 
+// `/pause resume` in a new session leaves ~/.claude/pause/adopt/<this id>.txt naming the paused
+// session (written by ~/.claude/scripts/pause-note.py). Copy that session's list into ours, once.
+async function adopt($: any) {
+  const f = `${await homeOf($)}/.claude/pause/adopt/${await $.session.id()}.txt`
+  if (!(await $.fs.exists(f))) return
+  const old = String(await $.fs.read(f)).trim()
+  await $.fs.remove(f)
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(old)) return
+  const theirs = ((await $.store.get(`session:${old}`)) as Entry[] | undefined) ?? []
+  if (theirs.length) await save($, list => merge(list, theirs))
+}
+
 async function open($: any, path: string, mode: Mode) {
   // Claimed before any await, so a second press while this one runs does nothing.
   if (S.opening.has(path)) return
@@ -153,6 +165,7 @@ export const register: Register = (on, options) => {
   }).catch((_$, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
+    if (!e.agentId) await adopt($).catch((err: unknown) => $.ui.log(`opener: adopt failed: ${String(err)}`))
     if (!e.agentId && e.answer) try {
       const found: string[] = []
       for (const p of candidates(e.answer, S.cwd || String(await $.session.cwd()), await homeOf($))) {

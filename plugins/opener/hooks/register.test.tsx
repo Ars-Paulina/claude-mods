@@ -11,7 +11,7 @@ const PANE = {
 const BAND = { plugin: 'opener', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 19 }, view: {} } } as never
 
 // A tiny engine: files that exist, a store, HOME, and what open-for-user answers.
-function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[]; links?: Record<string, string>; store?: Record<string, unknown>; now?: number; deleted?: string[] } = {}) {
+function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[]; links?: Record<string, string>; store?: Record<string, unknown>; now?: number; deleted?: string[]; texts?: Record<string, string> } = {}) {
   const files = new Set([...(init.files ?? []), '/h/.claude/bin/open-for-user'])
   mock.env(on, { HOME: '/h' })
   if (!init.deleted) mock.store(on, init.store)
@@ -33,6 +33,8 @@ function world(on: any, init: { files?: string[]; exits?: number[]; tool?: objec
   on('ui.log', () => ({ value: undefined }))
   on('ui.toast', (_: any, e: any) => { init.toasts?.push(e.text); return { value: undefined } })
   on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) }))
+  on('fs.read', (_: any, e: any) => ({ value: init.texts?.[e.path] ?? '' }))
+  on('fs.remove', (_: any, e: any) => { files.delete(e.path); return { value: undefined } })
   on('fs.stat', (_: any, e: any) => {
     if (!files.has(e.path)) throw new Error('ENOENT')
     const real = init.links?.[e.path]
@@ -186,6 +188,33 @@ test('start drops old folder-keyed lists and lists idle for 30 days', async ($, 
   })
   await start($)
   expect(deleted.sort()).toEqual(['files:/h/proj', 'session:old'])
+})
+
+test('/pause resume in a new session brings the paused session\'s list along, once', async ($, on) => {
+  const handoff = '/h/.claude/pause/adopt/s1.txt'
+  const w = world(on, {
+    files: [handoff, '/h/proj/a.md'],
+    texts: { [handoff]: 'old-id\n' },
+    store: { 'session:old-id': [{ path: '/h/proj/a.md', tag: 'EDIT', at: 5 }] },
+  })
+  await start($)
+  await ($ as any).turn.complete({ answer: 'Resumed.' })
+  const r = await rows($)
+  expect(r.text).toContain('a.md')
+  expect(r.text).toContain('EDIT')
+  await r.ui.unmount()
+  expect(w.files.has(handoff)).toBe(false)
+})
+
+test('a handoff naming a bad id is dropped and adopts nothing', async ($, on) => {
+  const handoff = '/h/.claude/pause/adopt/s1.txt'
+  const w = world(on, { files: [handoff], texts: { [handoff]: '../../etc' }, store: { 'session:../../etc': [{ path: '/x.md', tag: 'EDIT', at: 5 }] } })
+  await start($)
+  await ($ as any).turn.complete({ answer: 'Resumed.' })
+  const r = await rows($)
+  expect(r.text).toContain('No files yet')
+  await r.ui.unmount()
+  expect(w.files.has(handoff)).toBe(false)
 })
 
 test('a symlink and its target share one row', async ($, on) => {
