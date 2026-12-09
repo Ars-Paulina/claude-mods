@@ -11,11 +11,21 @@ const PANE = {
 const BAND = { plugin: 'opener', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 19 }, view: {} } } as never
 
 // A tiny engine: files that exist, a store, HOME, and what open-for-user answers.
-function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[] } = {}) {
+function world(on: any, init: { files?: string[]; exits?: number[]; tool?: object; toasts?: string[]; ran?: string[][]; executable?: string[]; links?: Record<string, string>; store?: Record<string, unknown>; now?: number; deleted?: string[]; texts?: Record<string, string> } = {}) {
   const files = new Set([...(init.files ?? []), '/h/.claude/bin/open-for-user'])
   mock.env(on, { HOME: '/h' })
-  mock.store(on)
-  const clock = mock.clock(on, { now: 1_000_000 })
+  if (!init.deleted) mock.store(on, init.store)
+  else {
+    // A bare store that also records deletes (mock.store's hooks can't be wrapped).
+    const kept = new Map(Object.entries(init.store ?? {}))
+    on('store.get', (_: any, e: any) => ({ value: kept.get(e.key) }))
+    on('store.set', (_: any, e: any) => { kept.set(e.key, e.value); return { value: { isSet: true, version: 1 } } })
+    on('store.delete', (_: any, e: any) => { init.deleted!.push(e.key); kept.delete(e.key); return { value: undefined } })
+    on('store.keys', () => ({ value: [...kept.keys()] }))
+  }
+  const session = { id: 's1' }
+  on('session.id', () => ({ value: session.id }))
+  const clock = mock.clock(on, { now: init.now ?? 1_000_000 })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/h/proj' }))
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
@@ -23,9 +33,12 @@ function world(on: any, init: { files?: string[]; exits?: number[]; tool?: objec
   on('ui.log', () => ({ value: undefined }))
   on('ui.toast', (_: any, e: any) => { init.toasts?.push(e.text); return { value: undefined } })
   on('fs.exists', (_: any, e: any) => ({ value: files.has(e.path) }))
+  on('fs.read', (_: any, e: any) => ({ value: init.texts?.[e.path] ?? '' }))
+  on('fs.remove', (_: any, e: any) => { files.delete(e.path); return { value: undefined } })
   on('fs.stat', (_: any, e: any) => {
     if (!files.has(e.path)) throw new Error('ENOENT')
-    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+    const real = init.links?.[e.path]
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: !!real, ...(real ? { realPath: real } : {}) } }
   })
   on('process.run', (_: any, e: any) => {
     const argv = [...e.argv]
@@ -39,7 +52,7 @@ function world(on: any, init: { files?: string[]; exits?: number[]; tool?: objec
   })
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
   on('ui.render', ($: any, e: any) => { const { Box } = $.ui.resolve(e); return <Box key="beneath" /> })
-  return { files, clock }
+  return { files, clock, session }
 }
 
 const start = ($: any) => $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
@@ -140,7 +153,109 @@ test('the band shows the newest file, and nothing when empty', async ($, on) => 
   const text = JSON.stringify(await band.drawn())
   expect(text).toContain('EDIT old.md')
   expect(text).toContain('/open')
+  expect(text).toContain('beneath') // other mods' bands still show under ours
   await band.unmount()
+})
+
+test('each session sees only its own files; going back to a session brings its list back', async ($, on) => {
+  const w = world(on, { files: ['/h/proj/a.md'] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/a.md', old_string: 'a', new_string: 'b' } as any)
+  w.session.id = 's2' // a second session in the same folder
+  await start($)
+  let r = await rows($)
+  expect(r.text).toContain('No files yet')
+  await r.ui.unmount()
+  w.session.id = 's1' // resumed
+  await start($)
+  r = await rows($)
+  expect(r.text).toContain('a.md')
+  await r.ui.unmount()
+})
+
+test('start drops old folder-keyed lists and lists idle for 30 days', async ($, on) => {
+  const day = 86_400_000
+  const deleted: string[] = []
+  world(on, {
+    now: 40 * day,
+    deleted,
+    store: {
+      'files:/h/proj': [{ path: '/h/proj/x.md', tag: 'EDIT', at: 39 * day }],
+      'session:old': [{ path: '/h/proj/y.md', tag: 'EDIT', at: 5 * day }],
+      'session:recent': [{ path: '/h/proj/z.md', tag: 'EDIT', at: 20 * day }],
+      other: 1,
+    },
+  })
+  await start($)
+  expect(deleted.sort()).toEqual(['files:/h/proj', 'session:old'])
+})
+
+test('/pause resume in a new session brings the paused session\'s list along, once', async ($, on) => {
+  const handoff = '/h/.claude/pause/adopt/s1.txt'
+  const w = world(on, {
+    files: [handoff, '/h/proj/a.md'],
+    texts: { [handoff]: 'old-id\n' },
+    store: { 'session:old-id': [{ path: '/h/proj/a.md', tag: 'EDIT', at: 5 }] },
+  })
+  await start($)
+  await ($ as any).turn.complete({ answer: 'Resumed.' })
+  const r = await rows($)
+  expect(r.text).toContain('a.md')
+  expect(r.text).toContain('EDIT')
+  await r.ui.unmount()
+  expect(w.files.has(handoff)).toBe(false)
+})
+
+test('a handoff naming a bad id is dropped and adopts nothing', async ($, on) => {
+  const handoff = '/h/.claude/pause/adopt/s1.txt'
+  const w = world(on, { files: [handoff], texts: { [handoff]: '../../etc' }, store: { 'session:../../etc': [{ path: '/x.md', tag: 'EDIT', at: 5 }] } })
+  await start($)
+  await ($ as any).turn.complete({ answer: 'Resumed.' })
+  const r = await rows($)
+  expect(r.text).toContain('No files yet')
+  await r.ui.unmount()
+  expect(w.files.has(handoff)).toBe(false)
+})
+
+test('a symlink and its target share one row', async ($, on) => {
+  world(on, { files: ['/h/proj/link.md', '/h/real/doc.md'], links: { '/h/proj/link.md': '/h/real/doc.md' } })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/link.md', old_string: 'a', new_string: 'b' } as any)
+  await ($ as any).turn.complete({ answer: 'See /h/real/doc.md and /h/proj/link.md.' })
+  const { ui, text } = await rows($)
+  expect(text.split('"open:').length - 1).toBe(1)
+  expect(text).toContain('"open:/h/real/doc.md"')
+  expect(text).not.toContain('link.md')
+  expect(text).toContain('EDIT')
+  await ui.unmount()
+})
+
+test('a GONE file that is back shows again at session start', async ($, on) => {
+  const w = world(on, { files: ['/h/proj/a.md'] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: '/h/proj/a.md', old_string: 'a', new_string: 'b' } as any)
+  w.files.delete('/h/proj/a.md')
+  await start($)
+  let r = await rows($)
+  expect(r.text).toContain('GONE')
+  await r.ui.unmount()
+  w.files.add('/h/proj/a.md')
+  await start($)
+  r = await rows($)
+  expect(r.text).not.toContain('GONE')
+  expect(r.text).toContain('SEEN')
+  await r.ui.unmount()
+})
+
+test('a long file name is cut to the pane width', async ($, on) => {
+  const long = 'x'.repeat(120) + '.md'
+  world(on, { files: [`/h/proj/${long}`] })
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: `/h/proj/${long}`, old_string: 'a', new_string: 'b' } as any)
+  const { ui, text } = await rows($)
+  expect(text).not.toContain(`["${long}"]`) // the drawn name, not the row keys
+  expect(text).toContain('x…')
+  await ui.unmount()
 })
 
 test('a denied call records nothing; NotebookEdit uses notebook_path', async ($, on) => {

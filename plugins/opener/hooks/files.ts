@@ -77,7 +77,7 @@ export function candidates(text: string, cwd: string, home: string): string[] {
 }
 
 // Files that would run something when the desktop "opens" them.
-const REFUSED = /\.(desktop|sh|bash|zsh|appimage|run|bin|exe|deb|rpm)$/i
+const REFUSED = /\.(desktop|sh|bash|zsh|appimage|run|bin|exe|deb|rpm|jar)$/i
 
 export function isRefusedName(path: string): boolean {
   return REFUSED.test(path)
