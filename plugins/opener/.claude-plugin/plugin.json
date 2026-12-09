@@ -1,6 +1,6 @@
 {
   "name": "opener",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A pane listing the files this session edits or names; one press opens each in its default app",
   "author": {
     "name": "Pedro Malla"
