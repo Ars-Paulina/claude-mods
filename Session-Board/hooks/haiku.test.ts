@@ -63,6 +63,14 @@ test('applyDelta: numbered opens and closes are exact; code picks a number only 
   expect(applyDelta(old, 4, { add: [], closeN: [9], closeText: [], reword: [] })).toEqual({ pending: old, nextN: 4, unresolved: ['#9'] })
 })
 
+test('parseDelta closes every ✓#N, with or without a · between them', async () => {
+  const d = parseDelta('⏳ ✓#1 ✓#2 ✓ #13 · ~#3 waits on ✓#4 · +#16 new item')!
+  expect(d.closeN).toEqual([1, 2, 13]) // a ✓#N inside another item's wording is not a close
+  expect(d.reword).toEqual([{ n: 3, text: 'waits on ✓#4' }])
+  expect(d.add).toEqual([{ n: 16, text: 'new item' }])
+  expect(parseDelta('⏳ ✓#1 pushed ✓#2 merged')!.closeN).toEqual([1, 2])
+})
+
 test('parseDelta reads a reword-only line, one or several ~#N', async () => {
   expect(parseDelta('⏳ ~#3 CLAUDE.md learner, 3 queued sessions')!).toEqual({ add: [], closeN: [], closeText: [], reword: [{ n: 3, text: 'CLAUDE.md learner, 3 queued sessions' }] })
   expect(parseDelta('⏳ ~#1 a new · ~#2 b new')!.reword).toEqual([{ n: 1, text: 'a new' }, { n: 2, text: 'b new' }])
@@ -94,11 +102,10 @@ test('applyDelta ~#N: reword keeps the number; unknown N is unresolved; close+re
   expect(at('⏳ ~#2 push the branch').pending).toEqual(old)
 })
 
-test('applyDelta keeps at most 12 items', async () => {
+test('applyDelta never drops an open item, however long the list', async () => {
   const many = Array.from({ length: 12 }, (_, i) => ({ n: i + 1, text: `item ${i + 1}` }))
   const r = applyDelta(many, 13, { add: [{ n: 13, text: 'one more' }], closeN: [], closeText: [], reword: [] })
-  expect(r.pending.length).toBe(12)
-  expect(r.pending[11]).toEqual({ n: 13, text: 'one more' })
+  expect(r.pending).toEqual([...many, { n: 13, text: 'one more' }])
 })
 
 // This table pins the Traffic Teacher 👉 grammar (~/.claude/output-styles/traffic-teacher.md).

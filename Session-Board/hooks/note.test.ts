@@ -1,7 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 
 import { apply, card, clean, isFresh, isOld, normalize, KEEP_MS, MAX_PENDING } from './note'
-import { MAX_STORED } from './haiku'
 
 test('apply numbers plain strings, squashes newlines, keeps since while state holds', async () => {
   const a = apply(null, { pending: ['a', 'b'] as never, lastPrompt: '\n\nhi\nthere ' }, 100)
@@ -18,10 +17,10 @@ test('apply numbers plain strings, squashes newlines, keeps since while state ho
   expect(c.since).toBe(300)
 })
 
-test('apply stores up to 12 items and never hands a number out twice', async () => {
+test('apply stores every open item and never hands a number out twice', async () => {
   const many = Array.from({ length: 15 }, (_, i) => `item ${i + 1}`)
   const a = apply(null, { pending: many as never }, 0)
-  expect(a.pending.length).toBe(MAX_STORED)
+  expect(a.pending.length).toBe(15)
   expect(a.nextN).toBe(16)
   const b = apply(a, { pending: [{ n: 15, text: 'item 15' }] }, 0)
   expect(b.nextN).toBe(16) // 16 stays the next number even though the list shrank
