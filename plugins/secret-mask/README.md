@@ -3,7 +3,7 @@
 Replaces secrets with `[MASKED:<label>]` before they are stored. It works in two places:
 
 - **The tool's result** (`tool.call`): the tool's structured record, the copy the transcript keeps as `toolUseResult` (Bash `stdout`/`stderr`, a Read's file text, an MCP result). The engine re-maps the masked record for the model. An errored call (non-zero exit, a failed `psql` printing a DSN) is answered with its masked error text, so the model still reads the error. Both the error text and the stored error result are scanned (a non-string result, such as blocks or an object, is masked deep and sent as JSON), and the longer masked one is sent.
-- **Every stored row** (`session.append`): tool results, hook context, attachments, deliveries, notes, compaction summaries, notices, `!` command output and the model's own replies. Not true on a machine with a managed-settings file: see Known gaps.
+- **Every stored row** (`session.append`): tool results, hook context, attachments, deliveries, notes, compaction summaries, notices, `!` command output and the model's own replies. On a machine with a managed-settings file this needs the mod listed in `appendPlugins`: see Known gaps.
 
 ## Install
 
@@ -28,7 +28,7 @@ The hook sees only `PostToolUse`, so only tool output. The mod also masks `hook-
 
 ## Known gaps
 
-- **Managed-settings machines**: if `/etc/claude-code/managed-settings.json` (or another managed-settings file) exists, Claude Code seats the built-in `cc-plugin-sec-default` plugin outermost, and it sends some `session.append` events past every installed mod. Hook context, hook messages, engine attachments and the compaction summary then reach the model and the transcript unmasked, and Claude Code prints "its session.append hook was skipped" once per session. Setting `cc-plugin-sec-default@builtin` to `false` does not undo it (tested on 2.1.332). Cover the gap by masking in the hook's own output, or by scrubbing the transcript when the session ends. Tool results (`tool.call`) are not affected.
+- **Managed-settings machines: closed when an admin installs the mod (tested 2026-12-22 on 2.1.356).** If `/etc/claude-code/managed-settings.json` (or another managed-settings file) exists, Claude Code seats the built-in `cc-plugin-sec-default` plugin outermost, and it sends some `session.append` events past every mod a user installed. List the mod in that file under both `enabledPlugins` (`"secret-mask@claude-mods": true`) and `appendPlugins` (`["secret-mask@claude-mods"]`), and it is no longer skipped: see the second live check. **Still open for a user install on such a machine**: @-mentioned files, hook context and the compaction summary are then stored unmasked, and Claude Code logs "its session.append hook was skipped". Setting `cc-plugin-sec-default@builtin` to `false` does not undo it (tested on 2.1.332). Tool results (`tool.call`) are not affected.
 - **`prompt` and `queue` doors are not masked**: that is the person's own typing. `prompt-secret-screen` only warns about it after the fact; it does not mask either.
 - **Pinned blocks**: at the top level of a row the engine puts back every block that is not text or a tool_result (thinking, tool_use, a top-level `search_result`), whatever a hook does. A secret there, such as one in the model's thinking, is not masked.
 - **Base64 is not scanned**: a secret inside a PDF's bytes is not masked (scanning would corrupt the file).
@@ -45,6 +45,19 @@ Headless sessions with only the mod, run on commit `ef59205` (`claude -p --setti
 | `587bb49b` | on | fails (`; false`) | 0 | 1 | `Error: Exit code 1\n[MASKED:github_token]` |
 
 Old hook absent from the masked runs: none of the 3 `.jsonl` files holds the old hook's notice (`secret-mask: <number> secret value(s)…`, always with a count). The two `secret value(s)` lines in `0bb828bb` are the mod's own notice, which has no count.
+
+## Live check: attachments and compaction (2026-12-22, Claude Code 2.1.356)
+
+On a machine with a managed-settings file. Each session got a different random fake token through an @-mentioned file, a `UserPromptSubmit` hook's context and the typed prompt, then ran `/compact` with a request to quote the typed token in full. The table says how each stored transcript row held its token.
+
+| Session | secret-mask | @-mentioned file | Hook context | Compaction summary |
+|---|---|---|---|---|
+| headless | managed, in `appendPlugins` | masked | masked | masked |
+| interactive | managed, in `appendPlugins` | masked | masked | masked |
+| headless (control) | `SECRET_MASK=off` | raw | raw | raw |
+| headless | user copy (`--plugin-dir`) only | raw | raw | raw |
+
+The typed token itself stays raw in the prompt's own rows, as listed under Known gaps. Not tested: a folder's `CLAUDE.md` that loads as an attachment (it did not load in these runs), and automatic compaction.
 
 ## Fails closed
 
