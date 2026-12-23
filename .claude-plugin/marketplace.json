@@ -43,9 +43,13 @@
     },
     {
       "name": "session-board",
-      "source": "./Session-Board",
+      "source": {
+        "source": "github",
+        "repo": "Ars-Paulina/session-board",
+        "sha": "f3890468f74cbb8c060f8e0d3f974e9c579c49d0"
+      },
       "description": "One calm card above the prompt: what this session is about, whose turn it is, what is pending and the next step",
-      "version": "0.3.4"
+      "version": "0.3.5"
     },
     {
       "name": "session-overseer",
