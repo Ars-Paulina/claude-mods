@@ -21,6 +21,7 @@ export type Note = {
   cardTurn: string
   freshTurn: string
   isPendingLive: boolean
+  isPendingFromReply: boolean
   failCount: number
   staleSince: number
   lastSeen: number

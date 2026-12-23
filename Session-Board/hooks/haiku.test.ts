@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 
-import { applyDelta, buildPrompt, isAgentMsg, parseCard, parseDelta, parseFullList, parseNext, shouldSkip, tail } from './haiku'
+import { applyDelta, buildPrompt, isAgentMsg, parseCard, parseDelta, parseFullList, parseNext, readPending, shouldSkip, tail } from './haiku'
 
 test('parseCard reads goal, now and the changed flag; vague lines and junk give nothing', async () => {
   expect(parseCard('GOAL_CHANGED: no\nGOAL: Ship the Acme app\nNOW: Add a bash permission rule')).toEqual({ isGoalChanged: false, goal: 'Ship the Acme app', now: 'Add a bash permission rule' })
@@ -141,4 +141,31 @@ test('buildPrompt shows the numbered card, caps the request, keeps reply newline
   expect(b.prompt).toContain('<reply>\nline one\n⏳ +item\n</reply>')
   expect(b.prompt.includes('x'.repeat(1501))).toBe(false)
   expect(tail('a'.repeat(3000)).length).toBe(2000)
+})
+
+test('readPending: every reply of a turn counts, and a repeated change is not a mismatch', async () => {
+  const old = [
+    { n: 1, text: 'one' },
+    { n: 2, text: 'two' },
+  ]
+  const run = (...replies: string[]) => readPending(old, 3, replies)
+  // the first reply's change survives a second reply that says nothing
+  expect(run('⏳ ✓#2 · +#6 guest invite', '🟢 Cleared a warning.')).toEqual({
+    pending: [old[0], { n: 6, text: 'guest invite' }],
+    nextN: 7,
+    isLive: null,
+    isRead: true,
+  })
+  // said twice, the second time in other words: one item, still live
+  const twice = run('⏳ ✓#2 · +#6 guest invite', '⏳ ✓#2 · +#6 invite the guest')
+  expect(twice.pending).toEqual([old[0], { n: 6, text: 'invite the guest' }])
+  expect(twice.isLive).toBe(null)
+  // opened in the first reply, closed in the second
+  expect(run('⏳ +#6 run tests', '⏳ ✓#6')).toEqual({ pending: old, nextN: 7, isLive: null, isRead: true })
+  // number 1 was taken, so the new item got another number: a repeat must not overwrite item 1
+  expect(run('⏳ +#1 six', '⏳ +#1 six').pending).toEqual([...old, { n: 3, text: 'six' }])
+  // a later full list wins and repairs a mismatch
+  expect(run('⏳ ✓#9', '⏳ **Pending:**\n4. four')).toEqual({ pending: [{ n: 4, text: 'four' }], nextN: 3, isLive: true, isRead: true })
+  expect(run('⏳ ✓#9').isLive).toBe(false)
+  expect(run('no pending line').isRead).toBe(false)
 })

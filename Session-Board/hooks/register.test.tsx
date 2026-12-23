@@ -493,3 +493,111 @@ test('a close that matches nothing: the item stays, and the list stops being liv
   expect(saved(store).pending.map((i: any) => i.n)).toEqual([2, 3])
   expect(saved(store).isPendingLive).toBe(true)
 })
+
+// One model reply inside a turn, as the engine sends it before `turn.complete`.
+const replies = (on: any, list: { answer: string; toolUses?: unknown[] }[]) => {
+  on('turn.step', async function* ($: any, e: any) {
+    return { turnId: e.turnId, index: e.index, answer: list[e.index]!.answer, toolUses: list[e.index]!.toolUses ?? [], stopReason: 'end_turn', usage: null }
+  })
+}
+const step = async ($: any, index: number, turnId = 't1', extra: object = {}) => {
+  for await (const _ of $.turn.step({ turnId, index, model: 'm', messageCount: 1, ...extra })) void _
+}
+const twoItems = () => ({ [`note:${ID}`]: { state: 'your-turn', goal: 'Ship Acme', pending: ['one', 'two'], isPendingLive: true, firstPrompt: 'x', firstAnswer: 'y' } }) as Record<string, unknown>
+
+test('a Stop hook adds a second reply: the first reply\'s pending change is kept', async ($, on) => {
+  const store = twoItems()
+  engine(on, store)
+  on('model.complete', () => answered('GOAL: Ship Acme\nNOW: Step'))
+  core(on)
+  replies(on, [{ answer: '🟢 Done.\n⏳ ✓#2 · +#6 guest invite' }, { answer: '🟢 Cleared a warning.' }])
+  await start($)
+  await step($, 0)
+  await step($, 1)
+  await $.turn.complete(turn('🟢 Cleared a warning.', 't1'))
+  await settle()
+
+  expect(saved(store).pending).toEqual([
+    { n: 1, text: 'one' },
+    { n: 6, text: 'guest invite' },
+  ])
+  expect(saved(store).isPendingLive).toBe(true)
+})
+
+test('text before a tool call, an agent\'s reply and an old turn are not read as finished replies', async ($, on) => {
+  const store = twoItems()
+  engine(on, store)
+  on('model.complete', () => answered('GOAL: Ship Acme\nNOW: Step'))
+  core(on)
+  replies(on, [{ answer: '⏳ ✓#1', toolUses: [{ id: 'u', name: 'Bash', input: {} }] }, { answer: '⏳ ✓#2' }])
+  await start($)
+  await step($, 0)
+  await step($, 1, 't1', { agentId: 'agent-7' })
+  await step($, 1, 't0')
+  await $.turn.complete(turn('🟢 Done.', 't1'))
+  await settle()
+
+  expect(saved(store).pending.map((i: any) => i.n)).toEqual([1, 2])
+})
+
+test('one plain reply is applied once, and a secret in an earlier reply never reaches the store', async ($, on) => {
+  const store = twoItems()
+  engine(on, store)
+  on('model.complete', () => answered('GOAL: Ship Acme\nNOW: Step'))
+  core(on)
+  replies(on, [{ answer: '⏳ ✓#2 · +call the bank' }, { answer: `⏳ +#8 rotate ${PAT}` }])
+  await start($)
+  await step($, 0)
+  await $.turn.complete(turn('⏳ ✓#2 · +call the bank', 't1'))
+  await settle()
+  expect(saved(store).pending.map((i: any) => i.text)).toEqual(['one', 'call the bank'])
+  expect(saved(store).isPendingLive).toBe(true)
+
+  await step($, 1, 't2')
+  await $.turn.complete(turn('🟢 ok', 't2'))
+  await settle()
+  expect(saved(store).pending.map((i: any) => i.n)).toEqual([1, 3, 8])
+  expect(JSON.stringify(store).includes(PAT)).toBe(false)
+})
+
+test('a second reply cut short by the user does not undo the first one', async ($, on) => {
+  const store = twoItems()
+  engine(on, store)
+  core(on)
+  replies(on, [{ answer: '⏳ +#6 guest invite' }])
+  await start($)
+  await step($, 0)
+  await $.turn.complete(turn('⏳ ✓#1 half a', 't1', { isAborted: true }))
+
+  expect(saved(store).pending.map((i: any) => i.n)).toEqual([1, 2, 6])
+})
+
+const setPending = ($: any, pending: string[]) => $.tool.call({ tool: 'mcp__session-board__set', topic: 'New step', pending } as never)
+
+test('set cannot wipe or shorten a pending list that came from a reply', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  engine(on, store)
+  on('model.complete', () => answered('GOAL: Ship Acme\nNOW: Step'))
+  core(on)
+  await start($)
+  await setPending($, ['a guess']) // no ⏳ line yet: the call is the only source
+  expect(saved(store).pending).toEqual([{ n: 1, text: 'a guess' }])
+
+  await $.turn.complete(turn('⏳ **Pending:**\n6. click test\n8. light mode', 't1'))
+  await $.turn.complete(turn('⏳ ✓#99', 't2')) // a mismatch: the list is not live, yet still the replies' own
+  expect(saved(store).isPendingLive).toBe(false)
+  const r = await setPending($, [])
+  await setPending($, ['only one'])
+
+  expect(saved(store).pending.map((i: any) => i.n)).toEqual([6, 8])
+  expect(saved(store).topic).toBe('New step')
+  expect(JSON.stringify(r)).toContain('pending left as it is')
+})
+
+test('haikuPending off: replies are not read, so set still writes the list', { options: { haikuPending: false } }, async ($, on) => {
+  const store = twoItems()
+  engine(on, store)
+  await start($)
+  await setPending($, ['mine'])
+  expect(saved(store).pending).toEqual([{ n: 1, text: 'mine' }])
+})
