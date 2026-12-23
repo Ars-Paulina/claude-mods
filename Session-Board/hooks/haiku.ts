@@ -165,6 +165,52 @@ export const applyDelta = (old: Item[], nextN: number, d: Delta): { pending: Ite
   return { pending, nextN: next, unresolved }
 }
 
+// Reads the pending lines of every finished reply of one turn, oldest first. A turn has more
+// than one when a Stop hook makes Claude go on after its reply. The later reply may repeat the
+// same change, so a repeat is dropped instead of counting as a mismatch.
+// `isLive`: true after a full list, false after a change that fits nothing, null = no news.
+export const readPending = (old: Item[], nextN: number, replies: string[]): { pending: Item[]; nextN: number; isLive: boolean | null; isRead: boolean } => {
+  let pending = old
+  let next = nextN
+  let isLive: boolean | null = null
+  let isRead = false
+  const added = new Set<number>()
+  const closed = new Set<number>()
+  const closedText = new Set<string>()
+
+  for (const reply of replies) {
+    const list = parseFullList(reply)
+    const d = list ? null : parseDelta(reply)
+    if (list) {
+      pending = list
+      isLive = true
+      isRead = true
+      for (const seen of [added, closed, closedText]) seen.clear()
+    }
+    if (!d) continue
+
+    isRead = true
+    const isOpen = (n: number) => pending.some(i => i.n === n)
+    const wasOpen = new Set(pending.map(i => i.n))
+    const again = d.add.filter(a => a.n !== null && added.has(a.n))
+    const r = applyDelta(pending, next, {
+      add: d.add.filter(a => !again.includes(a)),
+      closeN: d.closeN.filter(n => isOpen(n) || !closed.has(n)),
+      closeText: d.closeText.filter(t => !closedText.has(t)),
+      reword: [...again.map(a => ({ n: a.n!, text: a.text })), ...d.reword].filter(w => isOpen(w.n) || !closed.has(w.n)),
+    })
+    pending = r.pending
+    next = r.nextN
+    if (r.unresolved.length) isLive = false
+    // A number that was already taken went to another item, so a repeat must not reword that one.
+    for (const a of d.add) if (a.n !== null && !wasOpen.has(a.n)) added.add(a.n)
+    for (const n of d.closeN) closed.add(n)
+    for (const t of d.closeText) closedText.add(t)
+  }
+
+  return { pending, nextN: next, isLive, isRead }
+}
+
 // Worth a model call only when the reply talks about open work, or the goal is still missing.
 export const hasSignal = (reply: string) => /⏳|👉/.test(reply)
 export const shouldSkip = (reply: string, goal: string) => !hasSignal(reply) && real(goal) !== ''

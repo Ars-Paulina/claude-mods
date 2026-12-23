@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import { detect, mask } from './detect'
-import { applyDelta, buildPrompt, isAgentMsg, parseCard, parseDelta, parseFullList, parseNext, real, shouldSkip, tail, BATCH_MAX, PROMPT_MAX } from './haiku'
+import { buildPrompt, isAgentMsg, parseCard, parseNext, readPending, real, shouldSkip, tail, BATCH_MAX, PROMPT_MAX } from './haiku'
 import { apply, card, isOld, normalize, type Note } from './note'
 
 const TOOL = 'mcp__session-board__set'
@@ -12,7 +12,7 @@ const GUIDE =
   "session's original purpose in one line (<=100 chars); change it only if the user changes the purpose. " +
   'Set topic (<=80 chars, what we are working on right now) and ' +
   'stage (planning|building|testing|finished) when they change, pending (<=5 short open items) ' +
-  'when the list changes, and next (one short line: the single next action for the user) at the ' +
+  'when the list changes, only if your replies carry no ⏳ line (the card reads ⏳ lines itself), and next (one short line: the single next action for the user) at the ' +
   'end of every turn where it changed. Set blocked: true when you cannot continue without the user. ' +
   'Skip the call when nothing changed.'
 
@@ -31,12 +31,14 @@ let timeoutMs = 30_000
 // The raw prompt and reply ends live here only: memory, never the store.
 let lastPrompt = ''
 let queue: string[] = [] // reply ends the cheap model has not read yet, oldest first
+let steps: { turnId: string; answer: string }[] = [] // finished replies of the running turn that carry a ⏳
 let isAsking = false
 let isAskAgain = false
 
 const resetMemory = () => {
   lastPrompt = ''
   queue = []
+  steps = []
 }
 
 // Secrets are masked before anything is kept, stored or sent. A throw here is
@@ -134,14 +136,35 @@ async function prune($: any) {
   }
 }
 
+// The pending list: a full list replaces it, a delta line is applied exactly. No model involved.
+// A close that matches nothing means card and Claude disagree: the list is then not "live",
+// the marker hook goes quiet, and Claude's next reply carries a full list that repairs it.
+const pendingPatch = (current: Note | null, replies: string[]): Partial<Note> => {
+  if (!isPendingOn) return { isPendingLive: false }
+
+  const c = normalize(current)
+  const r = readPending(c?.pending ?? [], c?.nextN ?? 1, replies)
+  if (!r.isRead) return {}
+
+  return { pending: r.pending, nextN: r.nextN, isPendingFromReply: true, ...(r.isLive === null ? {} : { isPendingLive: r.isLive }) }
+}
+
 async function onTurn($: any, e: any) {
   const now = await $.clock.now()
-  // Agent turns and aborted turns are not the user's conversation: only the heartbeat moves.
-  if (e.agentId || e.isAborted) return save($, { lastSeen: now })
+  // Agent turns are not the user's conversation: only the heartbeat moves.
+  if (e.agentId) return save($, { lastSeen: now })
+
+  // `e.answer` is only the turn's last reply. When a Stop hook made Claude go on, the replies
+  // before it were shown to the user too, so their ⏳ lines count.
+  const earlier = steps.filter(s => s.turnId === e.turnId).map(s => s.answer)
+  steps = []
+  if (!e.isAborted && earlier[earlier.length - 1] === String(e.answer ?? '')) earlier.pop()
 
   let answer: string
+  let replies: string[]
   try {
     answer = safe(String(e.answer ?? ''))
+    replies = [...earlier.map(safe), ...(e.isAborted ? [] : [answer])]
   } catch (err) {
     $.ui.log(`session-board: reply not read, secret screen failed: ${String(err)}`)
 
@@ -149,25 +172,16 @@ async function onTurn($: any, e: any) {
   }
 
   const current = await read($, note)
+  // An aborted reply changes nothing, but a finished one before it still counts.
+  if (e.isAborted) return save($, { lastSeen: now, ...pendingPatch(current, replies) })
+
   const patch: Partial<Note> = current?.firstAnswer ? { lastAnswer: answer } : { firstAnswer: answer, lastAnswer: answer }
   patch.lastSeen = now
   // The reply's own 👉 line sets the light; without one a blocked card stays blocked.
   const pointer = parseNext(answer)
   if (pointer) Object.assign(patch, pointer)
   else if (current?.state !== 'blocked') patch.state = 'your-turn'
-  // The pending list: a full list replaces it, a delta line is applied exactly. No model involved.
-  // A close that matches nothing means card and Claude disagree: the list is then not "live",
-  // the marker hook goes quiet, and Claude's next reply carries a full list that repairs it.
-  const list = isPendingOn ? parseFullList(answer) : null
-  const delta = isPendingOn && !list ? parseDelta(answer) : null
-  if (!isPendingOn) patch.isPendingLive = false
-  if (list) Object.assign(patch, { pending: list, isPendingLive: true })
-  if (delta) {
-    const c = normalize(current)
-    const r = applyDelta(c?.pending ?? [], c?.nextN ?? 1, delta)
-    Object.assign(patch, { pending: r.pending, nextN: r.nextN })
-    if (r.unresolved.length) patch.isPendingLive = false
-  }
+  Object.assign(patch, pendingPatch(current, replies))
 
   const goal = current?.goal ?? ''
   if (shouldSkip(answer, goal)) return save($, patch) // nothing about open work: the card stays as fresh as it was
@@ -223,12 +237,16 @@ export const register: Register = (on, options) => {
     if (typeof a.goal === 'string') patch.goal = a.goal
     if (typeof a.topic === 'string') Object.assign(patch, { topic: a.topic, isTopicAuto: false })
     if (typeof a.stage === 'string') patch.stage = a.stage
-    if (Array.isArray(a.pending)) patch.pending = a.pending as never // plain strings: apply() numbers them
+    // Once a reply's ⏳ line has written the list, replies own it: this call carries at most five
+    // unnumbered items, so taking it would drop open ones. Without ⏳ lines the call is the only source.
+    const n = normalize(await read($, note))
+    const isReplyOwned = isPendingOn && (n?.isPendingFromReply || n?.isPendingLive)
+    if (Array.isArray(a.pending) && !isReplyOwned) patch.pending = a.pending as never // plain strings: apply() numbers them
     if (typeof a.next === 'string') patch.next = a.next
     if (a.blocked === true) patch.state = 'blocked'
     await save($, patch)
 
-    return { result: 'ok' }
+    return { result: Array.isArray(a.pending) && isReplyOwned ? 'ok; pending left as it is: the card reads it from the ⏳ line in your replies' : 'ok' }
   }).catch(() => ({ result: 'card unavailable' }))
 
   on('prompt.submit', async ($, e, next) => {
@@ -256,6 +274,16 @@ export const register: Register = (on, options) => {
 
     return next(e)
   }).catch(($, e, next) => next(e))
+
+  on('turn.step', async function* ($, e, next) {
+    const r = yield* next(e)
+    // Only a finished reply of the main conversation: text before a tool call is not one.
+    if (id && !e.agentId && r.toolUses.length === 0 && r.answer.includes('⏳')) {
+      steps = [...steps.filter(s => s.turnId === e.turnId), { turnId: e.turnId, answer: r.answer }]
+    }
+
+    return r
+  })
 
   on('turn.complete', async ($, e, next) => {
     await onTurn($, e).catch(err => $.ui.log(`session-board: turn not recorded: ${String(err)}`))

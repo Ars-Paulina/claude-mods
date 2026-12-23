@@ -27,6 +27,7 @@ const blank: Note = {
   cardTurn: '',
   freshTurn: '',
   isPendingLive: false,
+  isPendingFromReply: false,
   failCount: 0,
   staleSince: 0,
   lastSeen: 0,
