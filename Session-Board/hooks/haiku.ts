@@ -4,7 +4,6 @@
 
 export type Item = { n: number; text: string }
 
-export const MAX_STORED = 12
 export const PROMPT_MAX = 1500
 export const TAIL_MAX = 2000
 export const BATCH_MAX = 4000
@@ -110,10 +109,11 @@ export const parseDelta = (reply: string): Delta | null => {
 
   const d: Delta = { add: [], closeN: [], closeText: [], reword: [] }
   for (const part of body.split(/\s+·\s+/)) {
-    const close = /^✓\s*#(\d+)\b/.exec(part)
+    // `✓#1 ✓#2` with no `·` between them closes both.
+    const close = /^✓\s*#\d+\b/.test(part) ? [...part.matchAll(/✓\s*#(\d+)\b/g)] : []
     const open = /^\+\s*(?:#(\d+)\s+)?(.+)/.exec(part)
     const reword = /^~\s*#(\d+)\s+(.+)/.exec(part)
-    if (close) d.closeN.push(Number(close[1]))
+    if (close.length) d.closeN.push(...close.map(m => Number(m[1])))
     else if (reword) d.reword.push({ n: Number(reword[1]), text: oneLine(reword[2]!, 80) })
     else if (open) d.add.push({ n: open[1] ? Number(open[1]) : null, text: oneLine(open[2], 80) })
     else if (part.startsWith('✓')) d.closeText.push(oneLine(part.slice(1), 80))
@@ -161,8 +161,8 @@ export const applyDelta = (old: Item[], nextN: number, d: Delta): { pending: Ite
     pending = [...pending, { n, text: a.text }]
   }
 
-  // ponytail: over 12 open items the oldest fall off the card; raise MAX_STORED if that ever bites.
-  return { pending: pending.slice(-MAX_STORED), nextN: next, unresolved }
+  // No cap: an open item must never fall off the card. The card draws only the first few.
+  return { pending, nextN: next, unresolved }
 }
 
 // Worth a model call only when the reply talks about open work, or the goal is still missing.

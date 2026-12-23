@@ -1,6 +1,6 @@
 import type { Item, Note, State } from '../types'
 
-import { clean, oneLine, real, MAX_STORED } from './haiku'
+import { clean, oneLine, real } from './haiku'
 
 export type { Item, Note, State }
 export { clean, real }
@@ -49,7 +49,7 @@ export const apply = (old: Note | null | undefined, patch: Partial<Note>, now: n
   const prev = normalize(old) ?? { ...blank, since: now }
   const merged = { ...prev, ...patch, updatedAt: now }
   merged.since = merged.state === prev.state && old ? prev.since : now
-  merged.pending = toItems(merged.pending).slice(-MAX_STORED)
+  merged.pending = toItems(merged.pending)
   merged.nextN = Math.max(merged.nextN || 1, ...merged.pending.map(i => i.n + 1)) // a number is never handed out twice
   merged.goal = oneLine(merged.goal, 100)
   merged.topic = oneLine(merged.topic, 80)
