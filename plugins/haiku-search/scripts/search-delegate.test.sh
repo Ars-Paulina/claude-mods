@@ -87,6 +87,34 @@ pf=(); for i in 1 2 3 4 5 6 7; do pf+=("$PD/$i"); done
 is "$(cat "${pf[@]}" | grep -o '"permissionDecision":"deny"' | wc -l | tr -d ' ')" "^2$" "parallel searches: exactly 2 of 7 denied (count 6 and 7)"
 rm -f "${pf[@]}"; rmdir "$PD"
 
+# Overseen workers: at the limit a worker of a running oversee run is nudged, not denied.
+# A made-up state folder, never the real ~/.claude/state/oversee.
+OD=$(mktemp -d) || { echo "FAIL mktemp"; exit 1; }
+export OVERSEE_STATE_DIR="$OD"
+mark() { printf '{"status":"%s","workers":[{"pane":"a"},{"pane":"b","session":"%s"}]}' "$1" "$2" > "$OD/run.json"; }
+sixth() { P="ov-$RANDOM-$RANDOM"; for i in 1 2 3 4 5; do grep_ >/dev/null; done; grep_ "$@"; }
+NUDGED='^{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"3+ searches'
+DENIED='"permissionDecision":"deny"'
+mark running "$S"
+P="ov-seven"; for i in 1 2 3 4 5; do grep_ >/dev/null; done  # same prompt id, so the 7th really is the 7th
+is "$(grep_)" "$NUDGED" "overseen: listed worker is nudged at 6, not denied"
+is "$(grep_)" "$NUDGED" "overseen: listed worker is still nudged at 7"
+is "$(sixth '"agent_id":"a1"')" "" "overseen: a worker's helper agent is never counted"
+mark running "someone-else"
+is "$(sixth)" "$DENIED" "overseen: unlisted session id is denied"
+for st in closed paused dead usage_wait; do
+  mark "$st" "$S"; is "$(sixth)" "$DENIED" "overseen: $st run is denied"
+done
+echo '{"status":"running","workers":[{' > "$OD/run.json"
+is "$(sixth)" "$DENIED" "overseen: broken marker file is denied"
+echo '{"status":"running","workers":"'"$S"'"}' > "$OD/run.json"
+is "$(sixth)" "$DENIED" "overseen: wrong-shaped workers is denied"
+echo '{' > "$OD/a-broken.json"; echo 'null' > "$OD/b-null.json"; mark running "$S"
+is "$(sixth)" "$NUDGED" "overseen: a broken neighbour file does not hide a good run"
+rm -f "$OD/a-broken.json" "$OD/b-null.json" "$OD/run.json"; rmdir "$OD"
+is "$(sixth)" "$DENIED" "overseen: missing state folder is denied"
+unset OVERSEE_STATE_DIR
+
 # Latency: 20 runs, p95 < 50 ms.
 P="lat"; ts=()
 # Payloads without prompt_id: only the UserPromptSubmit hook marks a new prompt.

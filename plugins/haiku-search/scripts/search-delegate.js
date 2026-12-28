@@ -5,6 +5,7 @@
  * the rest to Explore (which model-router.js pins to Haiku):
  *   1-2 pass, 3-5 nudge (additionalContext), 6+ deny. Agent/Task dispatch resets.
  * Subagents (agent_id set) are never counted. Read/Edit/Write/MCP never matched.
+ * A worker of a running /oversee run gets the nudge where others get the deny: it has no one to ask.
  * SEARCH_DELEGATE_MODE=off|nudge|block (default block; nudge never denies).
  * Fail-open: any error -> exit 0, no output.
  */
@@ -15,6 +16,8 @@ const path = require("path");
 const os = require("os");
 
 const STATE_DIR = path.join(os.homedir(), ".claude", "cache", "search-delegate");
+// Same override as the oversee skill's marker.py.
+const OVERSEE_DIR = process.env.OVERSEE_STATE_DIR || path.join(os.homedir(), ".claude", "state", "oversee");
 const NUDGE_AT = 3;
 const DENY_AT = 6;
 // Bash counts when any chained step (split on ; && || newline) is a search command,
@@ -134,6 +137,19 @@ function isSearch(input) {
   return false;
 }
 
+// Read only when a deny would fire. Any read or shape error leaves that run out, so the deny stands.
+function isOverseenWorker(session) {
+  let names = [];
+  try { names = fs.readdirSync(OVERSEE_DIR); } catch (_) { return false; }
+  return names.some((name) => {
+    if (!name.endsWith(".json")) return false;
+    try {
+      const run = JSON.parse(fs.readFileSync(path.join(OVERSEE_DIR, name), "utf8"));
+      return run.status === "running" && run.workers.some((w) => w.session === session);
+    } catch (_) { return false; }
+  });
+}
+
 // Parallel tool calls run this hook concurrently for one session: hold an O_EXCL lock around the
 // read-increment-write so two searches cannot both read count 4 and both pass. Stale lock (>2 s,
 // a crashed run) is broken; no lock within ~300 ms -> fail open without counting.
@@ -186,10 +202,10 @@ function runLocked(input, mode, file) {
   save(file, st);
   const verdict = st.n >= DENY_AT && mode !== "nudge" ? "deny" : st.n >= NUDGE_AT ? "nudge" : "pass";
 
-  if (verdict === "deny") {
+  if (verdict === "deny" && !isOverseenWorker(input.session_id)) {
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: DENY } };
   }
-  if (verdict === "nudge") {
+  if (verdict !== "pass") {
     return { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: NUDGE } };
   }
   return null;
