@@ -7,7 +7,10 @@ C=~/.claude/cache/search-delegate; mkdir -p "$C"
 S0="selftest-$$-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 for f in "$C/$S0.json" "$C/$S0-noid.json"; do [ -e "$f" ] || [ -L "$f" ] && { echo "FAIL cache file exists: $f"; exit 1; }; done
 S="$S0"; P="p1"
-trap 'rm -f "$C/$S0.json" "$C/$S0-noid.json"' EXIT
+# The hook reads overseer run records: every case reads a made-up folder, never the real one.
+ODIR=$(mktemp -d) || { echo "FAIL mktemp"; exit 1; }
+export OVERSEE_STATE_DIR="$ODIR/state"; mkdir "$OVERSEE_STATE_DIR"
+trap 'rm -f "$C/$S0.json" "$C/$S0-noid.json" "$ODIR/state/"*.json; rmdir "$ODIR/state" "$ODIR" 2>/dev/null' EXIT
 
 ev() { # tool, input-json, [extra fields]; a non-zero hook exit prints "EXIT n", so silence checks catch crashes
   local out rc
@@ -86,6 +89,32 @@ P="par-$RANDOM"; for i in 1 2 3 4 5 6 7; do grep_ > "$PD/$i" & done; wait
 pf=(); for i in 1 2 3 4 5 6 7; do pf+=("$PD/$i"); done
 is "$(cat "${pf[@]}" | grep -o '"permissionDecision":"deny"' | wc -l | tr -d ' ')" "^2$" "parallel searches: exactly 2 of 7 denied (count 6 and 7)"
 rm -f "${pf[@]}"; rmdir "$PD"
+
+# Overseen workers: at the limit a worker of a running oversee run is nudged, not denied.
+# A made-up state folder, never the real ~/.claude/state/oversee.
+OD="$OVERSEE_STATE_DIR"
+mark() { printf '{"status":"%s","workers":[{"pane":"a"},{"pane":"b","session":"%s"}]}' "$1" "$2" > "$OD/run.json"; }
+sixth() { P="ov-$RANDOM-$RANDOM"; for i in 1 2 3 4 5; do grep_ >/dev/null; done; grep_ "$@"; }
+NUDGED='^{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"3+ searches'
+DENIED='"permissionDecision":"deny"'
+mark running "$S"
+P="ov-seven"; for i in 1 2 3 4 5; do grep_ >/dev/null; done  # same prompt id, so the 7th really is the 7th
+is "$(grep_)" "$NUDGED" "overseen: listed worker is nudged at 6, not denied"
+is "$(grep_)" "$NUDGED" "overseen: listed worker is still nudged at 7"
+is "$(sixth '"agent_id":"a1"')" "" "overseen: a worker's helper agent is never counted"
+mark running "someone-else"
+is "$(sixth)" "$DENIED" "overseen: unlisted session id is denied"
+for st in closed paused dead usage_wait; do
+  mark "$st" "$S"; is "$(sixth)" "$DENIED" "overseen: $st run is denied"
+done
+echo '{"status":"running","workers":[{' > "$OD/run.json"
+is "$(sixth)" "$DENIED" "overseen: broken marker file is denied"
+echo '{"status":"running","workers":"'"$S"'"}' > "$OD/run.json"
+is "$(sixth)" "$DENIED" "overseen: wrong-shaped workers is denied"
+echo '{' > "$OD/a-broken.json"; echo 'null' > "$OD/b-null.json"; mark running "$S"
+is "$(sixth)" "$NUDGED" "overseen: a broken neighbour file does not hide a good run"
+is "$(OVERSEE_STATE_DIR="$ODIR/none" sixth)" "$DENIED" "overseen: missing state folder is denied"
+rm -f "$OD/a-broken.json" "$OD/b-null.json" "$OD/run.json"
 
 # Latency: 20 runs, p95 < 50 ms.
 P="lat"; ts=()
